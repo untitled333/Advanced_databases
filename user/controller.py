@@ -4,13 +4,13 @@ from sqlalchemy.exc import IntegrityError
 from .repository import UserRepository
 from .schemas import UserCreate, UserSelfUpdate, UserAdminWrite, UserPublic
 from .security import get_current_user, require_admin, hash_password
-from .sqlc.models import User
+from .schemas import User
 
 router = APIRouter()
 repository = UserRepository()
 
 LOGIN_TAKEN = HTTPException(
-    status_code=status.HTTP_400_BAD_REQUEST,
+    status_code=status.HTTP_409_CONFLICT,
     detail="User with this login already exists",
 )
 NOT_FOUND = HTTPException(

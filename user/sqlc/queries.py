@@ -2,6 +2,8 @@
 # versions:
 #   sqlc v1.31.1
 # source: queries.sql
+import datetime
+import pydantic
 from typing import AsyncIterator, Optional
 
 import sqlalchemy
@@ -11,10 +13,27 @@ from user.sqlc import models
 
 
 CREATE_USER = """-- name: create_user \\:one
-INSERT INTO users (login, password, role)
-VALUES (:p1, :p2, :p3)
-RETURNING id, login, password, role, created_at
+WITH new_user AS (
+    INSERT INTO users (login, password, role_id)
+    VALUES (
+        :p1,
+        :p2,
+        (SELECT r.id FROM roles r WHERE r.name = :p3)
+    )
+    RETURNING id, login, password, created_at, role_id
+)
+SELECT u.id, u.login, u.password, r.name AS role, u.created_at
+FROM new_user u
+JOIN roles r ON r.id = u.role_id
 """
+
+
+class CreateUserRow(pydantic.BaseModel):
+    id: int
+    login: str
+    password: str
+    role: str
+    created_at: datetime.datetime
 
 
 DELETE_USER = """-- name: delete_user \\:execrows
@@ -24,47 +43,103 @@ WHERE id = :p1
 
 
 GET_USER = """-- name: get_user \\:one
-SELECT id, login, password, role, created_at FROM users
-WHERE id = :p1
+SELECT u.id, u.login, u.password, r.name AS role, u.created_at
+FROM users u
+JOIN roles r ON r.id = u.role_id
+WHERE u.id = :p1
 """
+
+
+class GetUserRow(pydantic.BaseModel):
+    id: int
+    login: str
+    password: str
+    role: str
+    created_at: datetime.datetime
 
 
 GET_USER_BY_LOGIN = """-- name: get_user_by_login \\:one
-SELECT id, login, password, role, created_at FROM users
-WHERE login = :p1 LIMIT 1
+SELECT u.id, u.login, u.password, r.name AS role, u.created_at
+FROM users u
+JOIN roles r ON r.id = u.role_id
+WHERE lower(u.login) = lower(:p1)
+LIMIT 1
 """
+
+
+class GetUserByLoginRow(pydantic.BaseModel):
+    id: int
+    login: str
+    password: str
+    role: str
+    created_at: datetime.datetime
 
 
 LIST_USERS = """-- name: list_users \\:many
-SELECT id, login, password, role, created_at FROM users
-ORDER BY id
+SELECT u.id, u.login, u.password, r.name AS role, u.created_at
+FROM users u
+JOIN roles r ON r.id = u.role_id
+ORDER BY u.id
 """
+
+
+class ListUsersRow(pydantic.BaseModel):
+    id: int
+    login: str
+    password: str
+    role: str
+    created_at: datetime.datetime
 
 
 SEARCH_USERS = """-- name: search_users \\:many
-SELECT id, login, password, role, created_at FROM users
-WHERE login ILIKE :p1
-ORDER BY login
+SELECT u.id, u.login, u.password, r.name AS role, u.created_at
+FROM users u
+JOIN roles r ON r.id = u.role_id
+WHERE u.login ILIKE :p1
+ORDER BY u.login
 """
+
+
+class SearchUsersRow(pydantic.BaseModel):
+    id: int
+    login: str
+    password: str
+    role: str
+    created_at: datetime.datetime
 
 
 UPDATE_USER = """-- name: update_user \\:one
-UPDATE users
-SET login = :p2, password = :p3, role = :p4
-WHERE id = :p1
-RETURNING id, login, password, role, created_at
+WITH upd AS (
+    UPDATE users
+    SET login = :p1,
+        password = :p2,
+        role_id = (SELECT r.id FROM roles r WHERE r.name = :p3)
+    WHERE users.id = :p4
+    RETURNING id, login, password, created_at, role_id
+)
+SELECT u.id, u.login, u.password, r.name AS role, u.created_at
+FROM upd u
+JOIN roles r ON r.id = u.role_id
 """
+
+
+class UpdateUserRow(pydantic.BaseModel):
+    id: int
+    login: str
+    password: str
+    role: str
+    created_at: datetime.datetime
 
 
 class AsyncQuerier:
     def __init__(self, conn: sqlalchemy.ext.asyncio.AsyncConnection):
         self._conn = conn
 
-    async def create_user(self, *, login: str, password: str, role: str) -> Optional[models.User]:
-        row = (await self._conn.execute(sqlalchemy.text(CREATE_USER), {"p1": login, "p2": password, "p3": role})).first()
+    async def create_user(self, *, login: str, password: str, role_name: str) -> Optional[CreateUserRow]:
+        row = (await self._conn.execute(sqlalchemy.text(CREATE_USER), {"p1": login, "p2": password, "p3": role_name})).first()
         if row is None:
             return None
-        return models.User(
+        return CreateUserRow(
             id=row[0],
             login=row[1],
             password=row[2],
@@ -76,11 +151,11 @@ class AsyncQuerier:
         result = await self._conn.execute(sqlalchemy.text(DELETE_USER), {"p1": id})
         return result.rowcount
 
-    async def get_user(self, *, id: int) -> Optional[models.User]:
+    async def get_user(self, *, id: int) -> Optional[GetUserRow]:
         row = (await self._conn.execute(sqlalchemy.text(GET_USER), {"p1": id})).first()
         if row is None:
             return None
-        return models.User(
+        return GetUserRow(
             id=row[0],
             login=row[1],
             password=row[2],
@@ -88,11 +163,11 @@ class AsyncQuerier:
             created_at=row[4],
         )
 
-    async def get_user_by_login(self, *, login: str) -> Optional[models.User]:
+    async def get_user_by_login(self, *, login: str) -> Optional[GetUserByLoginRow]:
         row = (await self._conn.execute(sqlalchemy.text(GET_USER_BY_LOGIN), {"p1": login})).first()
         if row is None:
             return None
-        return models.User(
+        return GetUserByLoginRow(
             id=row[0],
             login=row[1],
             password=row[2],
@@ -100,10 +175,10 @@ class AsyncQuerier:
             created_at=row[4],
         )
 
-    async def list_users(self) -> AsyncIterator[models.User]:
+    async def list_users(self) -> AsyncIterator[ListUsersRow]:
         result = await self._conn.stream(sqlalchemy.text(LIST_USERS))
         async for row in result:
-            yield models.User(
+            yield ListUsersRow(
                 id=row[0],
                 login=row[1],
                 password=row[2],
@@ -111,10 +186,10 @@ class AsyncQuerier:
                 created_at=row[4],
             )
 
-    async def search_users(self, *, pattern: str) -> AsyncIterator[models.User]:
+    async def search_users(self, *, pattern: str) -> AsyncIterator[SearchUsersRow]:
         result = await self._conn.stream(sqlalchemy.text(SEARCH_USERS), {"p1": pattern})
         async for row in result:
-            yield models.User(
+            yield SearchUsersRow(
                 id=row[0],
                 login=row[1],
                 password=row[2],
@@ -122,16 +197,16 @@ class AsyncQuerier:
                 created_at=row[4],
             )
 
-    async def update_user(self, *, id: int, login: str, password: str, role: str) -> Optional[models.User]:
+    async def update_user(self, *, login: str, password: str, role_name: str, id: int) -> Optional[UpdateUserRow]:
         row = (await self._conn.execute(sqlalchemy.text(UPDATE_USER), {
-            "p1": id,
-            "p2": login,
-            "p3": password,
-            "p4": role,
+            "p1": login,
+            "p2": password,
+            "p3": role_name,
+            "p4": id,
         })).first()
         if row is None:
             return None
-        return models.User(
+        return UpdateUserRow(
             id=row[0],
             login=row[1],
             password=row[2],

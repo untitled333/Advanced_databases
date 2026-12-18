@@ -1,4 +1,4 @@
-from .sqlc.models import User
+from .schemas import User
 from .repository import UserRepository
 from .controller import router
 

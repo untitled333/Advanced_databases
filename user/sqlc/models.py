@@ -5,9 +5,14 @@ import datetime
 import pydantic
 
 
+class Role(pydantic.BaseModel):
+    id: int
+    name: str
+
+
 class User(pydantic.BaseModel):
     id: int
     login: str
     password: str
-    role: str
     created_at: datetime.datetime
+    role_id: int

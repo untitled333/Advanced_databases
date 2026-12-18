@@ -3,7 +3,7 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from .repository import UserRepository
-from .sqlc.models import User
+from .schemas import User
 
 basic = HTTPBasic()
 _repo = UserRepository()
@@ -13,8 +13,10 @@ def hash_password(password: str) -> str:
 
 
 def verify_password(password: str, hashed: str) -> bool:
-    return bcrypt.checkpw(password.encode(), hashed.encode())
-
+    try:
+        return bcrypt.checkpw(password.encode(), hashed.encode())
+    except ValueError:
+        return False
 
 async def get_current_user(
     credentials: HTTPBasicCredentials = Depends(basic),
