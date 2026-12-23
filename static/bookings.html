@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>My Bookings — StayHub</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet" />
+  <link href="/styles.css" rel="stylesheet" />
+</head>
+<body>
+  <div id="navbar-container"></div>
+
+  <main class="container py-5">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+      <div>
+        <h2 class="fw-bold mb-1">My Bookings</h2>
+        <p class="text-muted mb-0">View your reservations and their current statuses</p>
+      </div>
+      <div id="admin-controls" class="d-none">
+        <button id="refresh-cursor-btn" class="btn btn-warning fw-semibold px-4">
+          Refresh Statuses (Cursor)
+        </button>
+      </div>
+    </div>
+
+    <div id="alert-box" class="alert d-none" role="alert"></div>
+
+    <div class="card-modern p-4">
+      <div id="bookings-container">
+        <p class="text-muted mb-0">Loading your bookings...</p>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+  <script src="/api.js"></script>
+  <script>
+    if (!API.requireAuth()) {
+      throw new Error("Redirecting to auth page...");
+    }
+
+    API.renderNavbar("bookings");
+
+    const alertBox = document.getElementById("alert-box");
+    const container = document.getElementById("bookings-container");
+    const user = API.getUser();
+
+    if (user && user.role === "admin") {
+      document.getElementById("admin-controls").classList.remove("d-none");
+    }
+
+    function showAlert(message, type = "success") {
+      alertBox.className = `alert alert-${type}`;
+      alertBox.textContent = message;
+    }
+
+    function getStatusBadge(status) {
+      const styles = {
+        pending: "bg-warning text-dark",
+        confirmed: "bg-primary",
+        completed: "bg-success",
+        expired: "bg-secondary",
+        cancelled: "bg-danger",
+      };
+      const cls = styles[status] || "bg-light text-dark border";
+      return `<span class="badge ${cls} text-capitalize">${status}</span>`;
+    }
+
+    async function loadBookings() {
+      const res = await API.fetch("/bookings/my");
+      if (!res.ok) {
+        container.innerHTML = `<div class="text-danger">Failed to load bookings.</div>`;
+        return;
+      }
+
+      const bookings = await res.json();
+      if (bookings.length === 0) {
+        container.innerHTML = `
+          <div class="text-center py-4">
+            <p class="text-muted mb-3">You don't have any bookings yet.</p>
+            <a href="/index.html" class="btn btn-brand btn-sm px-4">Find an apartment</a>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="table-responsive">
+          <table class="table align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>#</th>
+                <th>Apartment</th>
+                <th>City</th>
+                <th>Check-in</th>
+                <th>Check-out</th>
+                <th>Total Price</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bookings
+                .map(
+                  (b) => `
+                <tr>
+                  <td class="text-muted">${b.id}</td>
+                  <td>
+                    <a href="/apartment.html?id=${b.apartment_id}" class="fw-semibold text-decoration-none">
+                      ${b.apartment_title}
+                    </a>
+                  </td>
+                  <td>${b.apartment_city}</td>
+                  <td>${b.check_in}</td>
+                  <td>${b.check_out}</td> <td class="fw-semibold">$${b.total_price}</td>
+                  <td>${getStatusBadge(b.status)}</td>
+                </tr>
+              `
+                )
+                .join("")}
+            </tbody>
+          </table>
+        </div>
+      `;
+    }
+
+    document.getElementById("refresh-cursor-btn").addEventListener("click", async () => {
+      alertBox.className = "alert d-none";
+      const res = await API.fetch("/bookings/refresh-statuses", { method: "POST" });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        showAlert(err.detail || "Failed to refresh booking statuses", "danger");
+        return;
+      }
+
+      const data = await res.json();
+      showAlert(
+        `Cursor finished! Expired: ${data.expired_count}, Completed: ${data.completed_count}.`,
+        "success"
+      );
+      loadBookings();
+    });
+
+    loadBookings();
+  </script>
+</body>
+</html>
