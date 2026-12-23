@@ -3,13 +3,74 @@
 #   sqlc v1.31.1
 # source: queries.sql
 import datetime
+import decimal
 import pydantic
-from typing import AsyncIterator, Optional
+from typing import Any, AsyncIterator, Optional
 
 import sqlalchemy
 import sqlalchemy.ext.asyncio
 
 from user.sqlc import models
+
+
+CREATE_APARTMENT = """-- name: create_apartment \\:one
+INSERT INTO apartments (owner_id, title, description, city, address, price_per_night, rooms, area_sqm)
+VALUES (
+    :p1,
+    :p2,
+    :p3,
+    :p4,
+    :p5,
+    :p6,
+    :p7,
+    :p8
+)
+RETURNING id, owner_id, title, description, city, address, price_per_night, rooms, area_sqm, is_available, created_at
+"""
+
+
+class CreateApartmentParams(pydantic.BaseModel):
+    owner_id: int
+    title: str
+    description: Optional[str]
+    city: str
+    address: str
+    price_per_night: decimal.Decimal
+    rooms: int
+    area_sqm: decimal.Decimal
+
+
+CREATE_BOOKING = """-- name: create_booking \\:one
+INSERT INTO bookings (apartment_id, tenant_id, check_in, check_out, total_price)
+VALUES (
+    :p1,
+    :p2,
+    :p3,
+    :p4,
+    :p5
+)
+RETURNING id, apartment_id, tenant_id, check_in, check_out, total_price, status, created_at
+"""
+
+
+class CreateBookingParams(pydantic.BaseModel):
+    apartment_id: int
+    tenant_id: int
+    check_in: datetime.date
+    check_out: datetime.date
+    total_price: decimal.Decimal
+
+
+CREATE_REVIEW = """-- name: create_review \\:one
+INSERT INTO reviews (apartment_id, author_id, rating, comment)
+VALUES (
+    :p1,
+    :p2,
+    :p3,
+    :p4
+)
+RETURNING id, apartment_id, author_id, rating, comment, created_at
+"""
 
 
 CREATE_USER = """-- name: create_user \\:one
@@ -22,6 +83,7 @@ WITH new_user AS (
     )
     RETURNING id, login, password, created_at, role_id
 )
+
 SELECT u.id, u.login, u.password, r.name AS role, u.created_at
 FROM new_user u
 JOIN roles r ON r.id = u.role_id
@@ -40,6 +102,54 @@ DELETE_USER = """-- name: delete_user \\:execrows
 DELETE FROM users
 WHERE id = :p1
 """
+
+
+GET_APARTMENT_DETAILS_BY_ID = """-- name: get_apartment_details_by_id \\:one
+SELECT
+    a.id,
+    a.title,
+    a.description,
+    a.city,
+    a.address,
+    a.price_per_night,
+    a.rooms,
+    a.area_sqm,
+    a.is_available,
+    a.created_at,
+    u.id AS owner_id,
+    u.login AS owner_login,
+    COALESCE(AVG(r.rating), 0)\\:\\:float AS avg_rating,
+    COUNT(DISTINCT r.id)\\:\\:int AS reviews_count,
+    COALESCE(
+        ARRAY_AGG(DISTINCT am.name) FILTER (WHERE am.name IS NOT NULL),
+        '{}'
+    ) AS amenities
+FROM apartments a
+JOIN users u ON u.id = a.owner_id
+LEFT JOIN reviews r ON r.apartment_id = a.id
+LEFT JOIN apartment_amenities aa ON aa.apartment_id = a.id
+LEFT JOIN amenities am ON am.id = aa.amenity_id
+WHERE a.id = :p1
+GROUP BY a.id, u.id, u.login
+"""
+
+
+class GetApartmentDetailsByIdRow(pydantic.BaseModel):
+    id: int
+    title: str
+    description: Optional[str]
+    city: str
+    address: str
+    price_per_night: decimal.Decimal
+    rooms: int
+    area_sqm: decimal.Decimal
+    is_available: bool
+    created_at: datetime.datetime
+    owner_id: int
+    owner_login: str
+    avg_rating: float
+    reviews_count: int
+    amenities: Optional[Any]
 
 
 GET_USER = """-- name: get_user \\:one
@@ -75,6 +185,63 @@ class GetUserByLoginRow(pydantic.BaseModel):
     created_at: datetime.datetime
 
 
+LIST_BOOKINGS_WITH_DETAILS = """-- name: list_bookings_with_details \\:many
+SELECT
+    b.id,
+    b.check_in,
+    b.check_out,
+    b.total_price,
+    b.status,
+    a.id AS apartment_id,
+    a.title AS apartment_title,
+    a.city AS apartment_city,
+    u.login AS tenant_login
+FROM bookings b
+JOIN apartments a ON a.id = b.apartment_id
+JOIN users u ON u.id = b.tenant_id
+WHERE b.tenant_id = :p1
+ORDER BY b.created_at DESC
+"""
+
+
+class ListBookingsWithDetailsRow(pydantic.BaseModel):
+    id: int
+    check_in: datetime.date
+    check_out: datetime.date
+    total_price: decimal.Decimal
+    status: str
+    apartment_id: int
+    apartment_title: str
+    apartment_city: str
+    tenant_login: str
+
+
+LIST_REVIEWS_BY_APARTMENT = """-- name: list_reviews_by_apartment \\:many
+SELECT
+    r.id,
+    r.apartment_id,
+    r.rating,
+    r.comment,
+    r.created_at,
+    u.id AS author_id,
+    u.login AS author_login
+FROM reviews r
+JOIN users u ON u.id = r.author_id
+WHERE r.apartment_id = :p1
+ORDER BY r.created_at DESC
+"""
+
+
+class ListReviewsByApartmentRow(pydantic.BaseModel):
+    id: int
+    apartment_id: int
+    rating: int
+    comment: Optional[str]
+    created_at: datetime.datetime
+    author_id: int
+    author_login: str
+
+
 LIST_USERS = """-- name: list_users \\:many
 SELECT u.id, u.login, u.password, r.name AS role, u.created_at
 FROM users u
@@ -89,6 +256,47 @@ class ListUsersRow(pydantic.BaseModel):
     password: str
     role: str
     created_at: datetime.datetime
+
+
+SEARCH_AVAILABLE_APARTMENTS = """-- name: search_available_apartments \\:many
+SELECT
+    a.id,
+    a.title,
+    a.city,
+    a.address,
+    a.price_per_night,
+    a.rooms,
+    a.area_sqm,
+    u.login AS owner_login,
+    COALESCE(AVG(r.rating), 0)\\:\\:float AS avg_rating
+FROM apartments a
+JOIN users u ON u.id = a.owner_id
+LEFT JOIN reviews r ON r.apartment_id = a.id
+WHERE a.is_available = true
+  AND (:p1\\:\\:text = '' OR LOWER(a.city) = LOWER(:p1))
+  AND (:p2\\:\\:numeric = 0 OR a.price_per_night <= :p2)
+  AND NOT EXISTS (
+      SELECT 1 FROM bookings b
+      WHERE b.apartment_id = a.id
+        AND b.status IN ('pending', 'confirmed')
+        AND b.check_in < :p3\\:\\:date
+        AND b.check_out > :p4\\:\\:date
+  )
+GROUP BY a.id, u.login
+ORDER BY a.price_per_night ASC
+"""
+
+
+class SearchAvailableApartmentsRow(pydantic.BaseModel):
+    id: int
+    title: str
+    city: str
+    address: str
+    price_per_night: decimal.Decimal
+    rooms: int
+    area_sqm: decimal.Decimal
+    owner_login: str
+    avg_rating: float
 
 
 SEARCH_USERS = """-- name: search_users \\:many
@@ -135,6 +343,72 @@ class AsyncQuerier:
     def __init__(self, conn: sqlalchemy.ext.asyncio.AsyncConnection):
         self._conn = conn
 
+    async def create_apartment(self, arg: CreateApartmentParams) -> Optional[models.Apartment]:
+        row = (await self._conn.execute(sqlalchemy.text(CREATE_APARTMENT), {
+            "p1": arg.owner_id,
+            "p2": arg.title,
+            "p3": arg.description,
+            "p4": arg.city,
+            "p5": arg.address,
+            "p6": arg.price_per_night,
+            "p7": arg.rooms,
+            "p8": arg.area_sqm,
+        })).first()
+        if row is None:
+            return None
+        return models.Apartment(
+            id=row[0],
+            owner_id=row[1],
+            title=row[2],
+            description=row[3],
+            city=row[4],
+            address=row[5],
+            price_per_night=row[6],
+            rooms=row[7],
+            area_sqm=row[8],
+            is_available=row[9],
+            created_at=row[10],
+        )
+
+    async def create_booking(self, arg: CreateBookingParams) -> Optional[models.Booking]:
+        row = (await self._conn.execute(sqlalchemy.text(CREATE_BOOKING), {
+            "p1": arg.apartment_id,
+            "p2": arg.tenant_id,
+            "p3": arg.check_in,
+            "p4": arg.check_out,
+            "p5": arg.total_price,
+        })).first()
+        if row is None:
+            return None
+        return models.Booking(
+            id=row[0],
+            apartment_id=row[1],
+            tenant_id=row[2],
+            check_in=row[3],
+            check_out=row[4],
+            total_price=row[5],
+            status=row[6],
+            created_at=row[7],
+        )
+
+    async def create_review(self, *, apartment_id: int, author_id: int, rating: int, comment: Optional[str]) -> Optional[models.Review]:
+        row = (await self._conn.execute(sqlalchemy.text(CREATE_REVIEW), {
+            "p1": apartment_id,
+            "p2": author_id,
+            "p3": rating,
+            "p4": comment,
+        })).first()
+        if row is None:
+            return None
+        return models.Review(
+            id=row[0],
+            apartment_id=row[1],
+            author_id=row[2],
+            rating=row[3],
+            comment=row[4],
+            created_at=row[5],
+        )
+
     async def create_user(self, *, login: str, password: str, role_name: str) -> Optional[CreateUserRow]:
         row = (await self._conn.execute(sqlalchemy.text(CREATE_USER), {"p1": login, "p2": password, "p3": role_name})).first()
         if row is None:
@@ -150,6 +424,28 @@ class AsyncQuerier:
     async def delete_user(self, *, id: int) -> int:
         result = await self._conn.execute(sqlalchemy.text(DELETE_USER), {"p1": id})
         return result.rowcount
+
+    async def get_apartment_details_by_id(self, *, id: int) -> Optional[GetApartmentDetailsByIdRow]:
+        row = (await self._conn.execute(sqlalchemy.text(GET_APARTMENT_DETAILS_BY_ID), {"p1": id})).first()
+        if row is None:
+            return None
+        return GetApartmentDetailsByIdRow(
+            id=row[0],
+            title=row[1],
+            description=row[2],
+            city=row[3],
+            address=row[4],
+            price_per_night=row[5],
+            rooms=row[6],
+            area_sqm=row[7],
+            is_available=row[8],
+            created_at=row[9],
+            owner_id=row[10],
+            owner_login=row[11],
+            avg_rating=row[12],
+            reviews_count=row[13],
+            amenities=row[14],
+        )
 
     async def get_user(self, *, id: int) -> Optional[GetUserRow]:
         row = (await self._conn.execute(sqlalchemy.text(GET_USER), {"p1": id})).first()
@@ -175,6 +471,34 @@ class AsyncQuerier:
             created_at=row[4],
         )
 
+    async def list_bookings_with_details(self, *, tenant_id: int) -> AsyncIterator[ListBookingsWithDetailsRow]:
+        result = await self._conn.stream(sqlalchemy.text(LIST_BOOKINGS_WITH_DETAILS), {"p1": tenant_id})
+        async for row in result:
+            yield ListBookingsWithDetailsRow(
+                id=row[0],
+                check_in=row[1],
+                check_out=row[2],
+                total_price=row[3],
+                status=row[4],
+                apartment_id=row[5],
+                apartment_title=row[6],
+                apartment_city=row[7],
+                tenant_login=row[8],
+            )
+
+    async def list_reviews_by_apartment(self, *, apartment_id: int) -> AsyncIterator[ListReviewsByApartmentRow]:
+        result = await self._conn.stream(sqlalchemy.text(LIST_REVIEWS_BY_APARTMENT), {"p1": apartment_id})
+        async for row in result:
+            yield ListReviewsByApartmentRow(
+                id=row[0],
+                apartment_id=row[1],
+                rating=row[2],
+                comment=row[3],
+                created_at=row[4],
+                author_id=row[5],
+                author_login=row[6],
+            )
+
     async def list_users(self) -> AsyncIterator[ListUsersRow]:
         result = await self._conn.stream(sqlalchemy.text(LIST_USERS))
         async for row in result:
@@ -184,6 +508,26 @@ class AsyncQuerier:
                 password=row[2],
                 role=row[3],
                 created_at=row[4],
+            )
+
+    async def search_available_apartments(self, *, city: str, max_price: decimal.Decimal, check_out: datetime.date, check_in: datetime.date) -> AsyncIterator[SearchAvailableApartmentsRow]:
+        result = await self._conn.stream(sqlalchemy.text(SEARCH_AVAILABLE_APARTMENTS), {
+            "p1": city,
+            "p2": max_price,
+            "p3": check_out,
+            "p4": check_in,
+        })
+        async for row in result:
+            yield SearchAvailableApartmentsRow(
+                id=row[0],
+                title=row[1],
+                city=row[2],
+                address=row[3],
+                price_per_night=row[4],
+                rooms=row[5],
+                area_sqm=row[6],
+                owner_login=row[7],
+                avg_rating=row[8],
             )
 
     async def search_users(self, *, pattern: str) -> AsyncIterator[SearchUsersRow]:

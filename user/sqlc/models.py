@@ -2,7 +2,53 @@
 # versions:
 #   sqlc v1.31.1
 import datetime
+import decimal
 import pydantic
+from typing import Optional
+
+
+class Amenity(pydantic.BaseModel):
+    id: int
+    name: str
+
+
+class Apartment(pydantic.BaseModel):
+    id: int
+    owner_id: int
+    title: str
+    description: Optional[str]
+    city: str
+    address: str
+    price_per_night: decimal.Decimal
+    rooms: int
+    area_sqm: decimal.Decimal
+    is_available: bool
+    created_at: datetime.datetime
+
+
+class ApartmentAmenity(pydantic.BaseModel):
+    apartment_id: int
+    amenity_id: int
+
+
+class Booking(pydantic.BaseModel):
+    id: int
+    apartment_id: int
+    tenant_id: int
+    check_in: datetime.date
+    check_out: datetime.date
+    total_price: decimal.Decimal
+    status: str
+    created_at: datetime.datetime
+
+
+class Review(pydantic.BaseModel):
+    id: int
+    apartment_id: int
+    author_id: int
+    rating: int
+    comment: Optional[str]
+    created_at: datetime.datetime
 
 
 class Role(pydantic.BaseModel):

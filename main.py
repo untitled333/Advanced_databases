@@ -1,3 +1,5 @@
+from apartment import router as apartment_router
+from booking import router as booking_router
 from fastapi import FastAPI
 from db import connect, disconnect
 from user import router as user_router
@@ -21,3 +23,5 @@ async def shutdown_event():
     await disconnect()
 
 app.include_router(user_router, prefix="/users", tags=["users"])
+app.include_router(apartment_router, prefix="/apartments", tags=["apartments"])
+app.include_router(booking_router, prefix="/bookings", tags=["bookings"])
