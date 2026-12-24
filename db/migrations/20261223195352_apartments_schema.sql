@@ -73,11 +73,10 @@ BEGIN
         FETCH cur_bookings INTO v_booking;
         EXIT WHEN NOT FOUND;
 
-        -- Якщо бронювання не підтверджено, а дата заїзду вже настала -> expired
         IF v_booking.status = 'pending' AND v_booking.check_in <= CURRENT_DATE THEN
             UPDATE bookings SET status = 'expired' WHERE CURRENT OF cur_bookings;
             v_expired := v_expired + 1;
-        -- Якщо бронювання було підтверджено, а дата виїзду вже минула -> completed
+
         ELSIF v_booking.status = 'confirmed' AND v_booking.check_out < CURRENT_DATE THEN
             UPDATE bookings SET status = 'completed' WHERE CURRENT OF cur_bookings;
             v_completed := v_completed + 1;
